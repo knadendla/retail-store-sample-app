@@ -46,7 +46,7 @@ maintenance: |
   set -euo pipefail
   export PATH="$HOME/.local/bin:$PATH"
   # Root tooling is used in containers; do not install host Git hooks.
-  developer-tools node . node@22 -- yarn install --immutable --mode=skip-builds
+  developer-tools node . node@22 -- yarn install --immutable --mode=skip-build
   developer-tools node src/checkout node@22 -- yarn install --immutable
   # Cypress itself runs in src/e2e/Dockerfile.run, not the Node tool image.
   developer-tools node src/e2e node@22 -- env CYPRESS_INSTALL_BINARY=0 yarn install --immutable
