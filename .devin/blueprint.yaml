@@ -65,24 +65,26 @@ maintenance: |
 knowledge:
   - name: tool-images
     contents: |
-      This project selects Java, Node, Go, platform and testing images from devin-base-images-tools.
-      Existing organization-loaded images are reused. Only missing images are pulled.
+      Setup loads and verifies this project's Java, Node, Go, platform and testing images.
+      Existing images are reused; missing images are pulled. No image is built here.
       Override with DEVIN_JAVA_IMAGE, DEVIN_NODE_IMAGE, DEVIN_GO_IMAGE,
-      DEVIN_PLATFORM_IMAGE and DEVIN_TESTING_IMAGE; prefer published digests.
-      Offline image archives use FILE_JAVA_IMAGE_TAR_GZ, FILE_NODE_IMAGE_TAR_GZ,
+      DEVIN_PLATFORM_IMAGE and DEVIN_TESTING_IMAGE; use published digests for pins.
+      Offline archives: FILE_JAVA_IMAGE_TAR_GZ, FILE_NODE_IMAGE_TAR_GZ,
       FILE_GO_IMAGE_TAR_GZ, FILE_PLATFORM_IMAGE_TAR_GZ and FILE_TESTING_IMAGE_TAR_GZ.
-      Configure private registry authentication separately.
-      Java/Node/Go are UBI 9; Playwright uses Ubuntu. Docker and Compose run on the host.
-      The organization blueprint supplies developer-tools. The commands below select
-      OpenJDK 21/Maven 3.9.1, Node 22/Yarn 4.11.0 or Go 1.25.
-      Maven matches the existing wrapper version. Each image contains one tool group;
-      use the commands below for the mixed-language build instead of cross-language Nx tasks.
-      The runner selects tools before entering the project so its broad .mise.toml
-      does not trigger installation of unrelated infrastructure tools.
-      Output files are owned by the invoking user. Dependency caches persist under
-      ~/.cache/developer-tools/. Prepare dependencies, Maven plugins,
-      Cypress and Testcontainers images before disconnected use.
-      --docker grants trusted tests access to the Linux host Docker socket and host network.
+      Docker and Compose run on the Devin host. developer-tools comes from the
+      organization blueprint; it runs tools from these images and keeps build outputs
+      owned by the caller. Dependencies persist in ~/.cache/developer-tools/.
+
+  - name: workflow
+    contents: |
+      Project workflow:
+      1. Make and build changes locally using the image commands below.
+      2. Run lint, unit, integration, e2e and env-tests relevant to the changes.
+      3. Start the local stack with the run instructions and check service health.
+      4. Commit changes on a feature branch and open a PR against demo-baseline-v1.
+      5. Include test output and env-tests/results/summary.md in the PR.
+      6. Deploy through the existing GitHub workflow after the branch is approved.
+      Never push directly to main or demo-baseline-v1.
 
   - name: build
     contents: |
@@ -154,6 +156,5 @@ knowledge:
       deployed with Docker Compose and every service is healthy; e2e passes at
       or above the baseline; the env-tests command from the issue's regression
       commands passes against http://localhost:8888. Paste the command output
-      and the env-tests summary into the PR. Open the PR
-      against demo-baseline-v1 and leave it unmerged. Never push to main or
-      demo-baseline-v1.
+      and the env-tests summary into the PR. Open the PR against demo-baseline-v1
+      and follow the existing approval and deployment workflow.
