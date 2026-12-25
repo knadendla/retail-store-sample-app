@@ -1,0 +1,97 @@
+# Devin repository blueprint for retail-store-sample-app
+#
+# Git-backed blueprint. Devin syncs this file from the repo's DEFAULT branch
+# only, so set the fork's default branch to demo-baseline-v1. Then in Devin:
+# Settings > Environment > Blueprints > add the repo (source: Git), and on the
+# Advanced tab enable "Run on every commit" (GitHub.com only); otherwise press
+# Sync after each change to this file.
+# Docs: https://docs.devin.ai/onboard-devin/environment/git-backed-blueprints
+#       https://docs.devin.ai/onboard-devin/environment/blueprint-reference
+#
+# Toolchain comes from the repo's own .mise.toml (Java 21, Maven 3.9, Go 1.25,
+# Node 22), the same file developers use locally, so Devin and humans build
+# with identical versions. Devin's default image (Ubuntu 22.04) has an older
+# OpenJDK, Node via nvm, Yarn and Docker with Compose, but no Go.
+
+initialize: |
+  set -eux
+
+  # 1. mise, then the pinned toolchain from .mise.toml (this runs in the repo root)
+  curl -fsSL https://mise.run | sh
+  export PATH="$HOME/.local/bin:$HOME/.local/share/mise/shims:$PATH"
+  echo 'export PATH="$HOME/.local/bin:$HOME/.local/share/mise/shims:$PATH"' \
+    | sudo tee /etc/profile.d/mise.sh >/dev/null
+  echo "PATH=$HOME/.local/bin:$HOME/.local/share/mise/shims:$PATH" >> "$ENVRC"
+  mise trust
+  mise install java maven go node
+  corepack enable        # yarn 4 from packageManager in package.json
+  mise reshim            # after corepack, so a yarn shim exists
+  yarn --version
+
+  # 2. Docker + Compose: preinstalled on Devin's default image, so this is a
+  #    no-op there. Kept for the minimal ubuntu:24.04/26.04 images.
+  if ! command -v docker >/dev/null 2>&1; then
+    curl -fsSL https://get.docker.com | sudo sh
+  fi
+  sudo usermod -aG docker "$USER" || true
+  sudo systemctl enable --now docker || sudo service docker start || true
+
+maintenance: |
+  set -eux
+  # Dependencies only; runs on every build from the repo root.
+  yarn install --immutable
+  (cd src/checkout && yarn install --immutable)
+  (cd src/e2e && yarn install --immutable)
+  (cd src/catalog && go mod download)
+  for svc in cart orders ui; do
+    (cd "src/$svc" && ./mvnw -q --no-transfer-progress dependency:go-offline) || true
+  done
+
+knowledge:
+  - name: build
+    contents: |
+      Build all services: yarn nx run-many -t build --projects=tag:service
+      One service: yarn nx run <cart|catalog|checkout|orders|ui>:build
+      If a first Maven build fails with NoSuchFileException under ~/.m2, rerun:
+      parallel builds raced while filling the empty cache.
+
+  - name: lint
+    contents: |
+      yarn nx run-many -t lint --projects=tag:service
+      Java services use checkstyle via ./mvnw; checkout uses eslint (yarn lint).
+      Go code must be gofmt-clean (enforced by the lefthook pre-commit hook).
+
+  - name: test
+    contents: |
+      Unit:        yarn nx run-many -t test --projects=tag:service
+      Integration: yarn nx run-many -t test:integration --projects=tag:service
+      Integration tests use Testcontainers and need a running Docker daemon.
+      Baseline: all pass. Note catalog's unit `test` target is `exit 0`; its
+      real tests are integration tests in src/catalog/test. Checkout has no
+      unit specs yet.
+
+  - name: run
+    contents: |
+      Deploy the current branch locally (all 11 containers, UI on :8888):
+        docker compose --project-directory src/app up --build --detach --wait --wait-timeout 300
+        docker compose --project-directory src/app ps
+      Logs:  docker compose --project-directory src/app logs --tail=100 <service>
+      Stop:  docker compose --project-directory src/app down
+      Reset: docker compose --project-directory src/app down -v
+      If orders logs ACCESS_REFUSED or catalog logs "Access denied for user
+      'catalog_user'", volumes hold an old password: reset, then up again.
+
+  - name: e2e
+    contents: |
+      With the stack up:
+        bash src/e2e/scripts/run-docker.sh --network app_default 'http://ui:8080'
+      Baseline: 14 passed, 6 pending (search specs; search disabled by default).
+      The suite is Cypress (src/e2e/cypress/e2e, page objects in cypress/pages).
+
+  - name: definition-of-done
+    contents: |
+      Before opening a PR: lint, unit and integration tests pass; the branch is
+      deployed with Docker Compose and every service is healthy; e2e passes at
+      or above the baseline. Paste the command output into the PR. Open the PR
+      against demo-baseline-v1 and leave it unmerged. Never push to main or
+      demo-baseline-v1.
