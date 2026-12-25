@@ -34,6 +34,9 @@ update can change one service's tag and redeploy only that service.
 3. The workflow starts the environment, smoke tests the UI and runs the
    Cypress e2e suite in `src/e2e`, then ends the environment unless
    `keep_environment` is set on a manual run.
+4. On a manual run, tick `compare_with_baseline` to also start a second
+   environment that runs only baseline images. Both environments get the same
+   tests, and the run summary lists each one's URL and result side by side.
 
 ## One-time setup
 

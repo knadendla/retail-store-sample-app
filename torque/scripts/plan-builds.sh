@@ -21,6 +21,7 @@
 #   matrix            JSON array of {name, image, ref, baseline_ref} to build
 #   tags              JSON object mapping image -> full tag to deploy
 #   component_inputs  comma separated <input>=<tag> pairs for the Torque blueprint
+#   baseline_inputs   the same pairs with every component on its baseline image
 #   shared_tag        BUILD_TAG when a SHARED_TAG_FROM component is built, else baseline
 
 set -euo pipefail
@@ -66,6 +67,7 @@ fi
 matrix="[]"
 tags="{}"
 inputs=()
+baseline_inputs=()
 shared_tag="$BASELINE"
 
 while read -r name paths image input; do
@@ -98,12 +100,16 @@ while read -r name paths image input; do
   fi
 
   tags=$(jq -c --arg i "$image" --arg t "$tag" '. + {($i): $t}' <<< "$tags")
-  [ "$input" != "-" ] && inputs+=("${input}=${tag}")
+  if [ "$input" != "-" ]; then
+    inputs+=("${input}=${tag}")
+    baseline_inputs+=("${input}=$(full_tag "$BASELINE" "$image")")
+  fi
 done < "$components_file"
 
 {
   echo "matrix=$matrix"
   echo "tags=$tags"
   echo "component_inputs=$(IFS=','; echo "${inputs[*]:-}")"
+  echo "baseline_inputs=$(IFS=','; echo "${baseline_inputs[*]:-}")"
   echo "shared_tag=$shared_tag"
 } >> "${GITHUB_OUTPUT:-/dev/stdout}"

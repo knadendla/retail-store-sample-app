@@ -10,6 +10,10 @@ on:
         description: Leave the environment running after the tests
         type: boolean
         default: false
+      compare_with_baseline:
+        description: Also start a baseline-only environment and run the same tests on it
+        type: boolean
+        default: false
       duration:
         description: Environment lifetime in minutes before Torque ends it
         type: string
@@ -39,6 +43,8 @@ jobs:
       matrix: ${{ steps.plan.outputs.matrix }}
       tags: ${{ steps.plan.outputs.tags }}
       component_inputs: ${{ steps.plan.outputs.component_inputs }}
+      baseline_inputs: ${{ steps.plan.outputs.baseline_inputs }}
+      variants: ${{ steps.names.outputs.variants }}
       shared_tag: ${{ steps.plan.outputs.shared_tag }}
     steps:
       - name: Checkout code
@@ -54,7 +60,13 @@ jobs:
           SHA: ${{ github.event.pull_request.head.sha || github.sha }}
           EVENT: ${{ github.event_name }}
           REF_NAME: ${{ github.ref_name }}
+          COMPARE: ${{ inputs.compare_with_baseline }}
         run: |
+          if [ "$COMPARE" = "true" ]; then
+            echo 'variants=["branch","baseline"]' >> "$GITHUB_OUTPUT"
+          else
+            echo 'variants=["branch"]' >> "$GITHUB_OUTPUT"
+          fi
           echo "image_repository=ghcr.io/${REPOSITORY,,}" >> "$GITHUB_OUTPUT"
           echo "build_tag=b${RUN_NUMBER}-${SHA:0:7}" >> "$GITHUB_OUTPUT"
           if [ "$EVENT" != "pull_request" ] && [ "$REF_NAME" = "$BASELINE_BRANCH" ]; then
@@ -118,19 +130,22 @@ jobs:
         if: ${{ env.UPDATE_BASELINE == 'true' }}
         run: docker buildx imagetools create --tag "$BASELINE_REF" "$REF"
 
-  deploy:
-    name: Start Torque environment
+  environment:
+    name: ${{ matrix.variant }} environment
     needs: [plan, build]
     if: >-
       ${{ always() && vars.TORQUE_SPACE != '' && github.event_name != 'push' && needs.plan.result == 'success'
       && (needs.build.result == 'success' || needs.build.result == 'skipped') }}
+    runs-on: ubuntu-latest
     permissions:
       contents: read
       packages: read # the cluster pulls images with this job's short-lived token
-    runs-on: ubuntu-latest
-    outputs:
-      environment_id: ${{ steps.start.outputs.environment_id }}
-      app_url: ${{ steps.url.outputs.app_url }}
+    strategy:
+      fail-fast: false
+      matrix:
+        variant: ${{ fromJSON(needs.plan.outputs.variants) }}
+    env:
+      VARIANT: ${{ matrix.variant }}
     steps:
       - name: Start environment
         id: start
@@ -142,7 +157,7 @@ jobs:
           blueprint_name: retail-store-sample-app
           repository_name: ${{ vars.TORQUE_REPOSITORY || 'retail-store-sample-app' }}
           branch: ${{ github.head_ref || github.ref_name }}
-          environment_name: retail-${{ needs.plan.outputs.build_tag }}
+          environment_name: retail-${{ needs.plan.outputs.build_tag }}-${{ matrix.variant }}
           duration: ${{ inputs.duration || '120' }}
           timeout: 40
           inputs: >-
@@ -150,7 +165,7 @@ jobs:
             image_repository=${{ needs.plan.outputs.image_repository }},
             registry_username=${{ github.actor }},
             registry_password=${{ github.token }},
-            ${{ needs.plan.outputs.component_inputs }}
+            ${{ matrix.variant == 'baseline' && needs.plan.outputs.baseline_inputs || needs.plan.outputs.component_inputs }}
       - name: Read the store URL from the environment outputs
         id: url
         env:
@@ -161,17 +176,8 @@ jobs:
             echo "::error::app_url output not found in the environment details"
             exit 1
           fi
-          echo "app_url=$APP_URL" >> "$GITHUB_OUTPUT"
-          echo "### Ephemeral environment: $APP_URL" >> "$GITHUB_STEP_SUMMARY"
-
-  test:
-    name: Test the running store
-    needs: deploy
-    if: ${{ always() && needs.deploy.result == 'success' }}
-    runs-on: ubuntu-latest
-    env:
-      APP_URL: ${{ needs.deploy.outputs.app_url }}
-    steps:
+          echo "APP_URL=$APP_URL" >> "$GITHUB_ENV"
+          echo "### $VARIANT environment: $APP_URL" >> "$GITHUB_STEP_SUMMARY"
       - name: Checkout code
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -192,17 +198,17 @@ jobs:
           curl -fsS -o /dev/null "$APP_URL/home"
       - name: Run Cypress end-to-end tests against the environment
         run: bash src/e2e/scripts/run-docker.sh "$APP_URL"
-
-  teardown:
-    name: End Torque environment
-    needs: [deploy, test]
-    if: ${{ always() && needs.deploy.outputs.environment_id != '' && !inputs.keep_environment }}
-    runs-on: ubuntu-latest
-    steps:
+      - name: Record the test result
+        if: ${{ always() && steps.url.outcome == 'success' }}
+        env:
+          STATUS: ${{ job.status }}
+        run: |
+          echo "$VARIANT tests: $STATUS" >> "$GITHUB_STEP_SUMMARY"
       - name: End environment
+        if: ${{ always() && steps.start.outputs.environment_id != '' && !inputs.keep_environment }}
         uses: QualiTorque/torque-end-environment@b14506258395ec40de22df993cf2704965ace52a # v1.0.1
         with:
           space: ${{ vars.TORQUE_SPACE }}
           torque_token: ${{ secrets.TORQUE_TOKEN }}
           torque_hostname: ${{ vars.TORQUE_HOSTNAME || 'portal.qtorque.io' }}
-          environment_id: ${{ needs.deploy.outputs.environment_id }}
+          environment_id: ${{ steps.start.outputs.environment_id }}
