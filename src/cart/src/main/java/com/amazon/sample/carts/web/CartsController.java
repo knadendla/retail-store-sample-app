@@ -120,11 +120,13 @@ public class CartsController {
     @PathVariable String customerId,
     @RequestBody Item item
   ) {
+    String sanitizedItemId = item.getItemId() == null
+      ? "null"
+      : item.getItemId().replaceAll("[\\r\\n]", "_");
     log.info(
-      "Adding item {} (quantity {}) to cart for customer {}",
-      item.getItemId(),
-      item.getQuantity(),
-      customerId
+      "Adding item {} (quantity {}) to cart",
+      sanitizedItemId,
+      item.getQuantity()
     );
     return Item.from(
       this.service.add(
