@@ -22,6 +22,7 @@
 #   tags              JSON object mapping image -> full tag to deploy
 #   component_inputs  comma separated <input>=<tag> pairs for the Torque blueprint
 #   baseline_inputs   the same pairs with every component on its baseline image
+#   changed           comma separated components whose sources changed, or "all"
 #   shared_tag        BUILD_TAG when a SHARED_TAG_FROM component is built, else baseline
 
 set -euo pipefail
@@ -68,6 +69,7 @@ matrix="[]"
 tags="{}"
 inputs=()
 baseline_inputs=()
+changed_components=()
 shared_tag="$BASELINE"
 
 while read -r name paths image input; do
@@ -94,6 +96,7 @@ while read -r name paths image input; do
     matrix=$(jq -c --arg n "$name" --arg i "$image" --arg r "$(image_ref "$image" "$tag")" --arg b "$baseline_ref" \
       '. + [{name: $n, image: $i, ref: $r, baseline_ref: $b}]' <<< "$matrix")
     [[ " ${SHARED_TAG_FROM:-} " == *" $name "* ]] && shared_tag="$BUILD_TAG"
+    [ "$reason" = "its source changed" ] && changed_components+=("$name")
   else
     tag=$(full_tag "$BASELINE" "$image")
     echo "reuse  $name: $baseline_ref"
@@ -112,4 +115,9 @@ done < "$components_file"
   echo "component_inputs=$(IFS=','; echo "${inputs[*]:-}")"
   echo "baseline_inputs=$(IFS=','; echo "${baseline_inputs[*]:-}")"
   echo "shared_tag=$shared_tag"
+  if $all || $shared_changed; then
+    echo "changed=all"
+  else
+    echo "changed=$(IFS=','; echo "${changed_components[*]:-}")"
+  fi
 } >> "${GITHUB_OUTPUT:-/dev/stdout}"

@@ -37,6 +37,15 @@ update can change one service's tag and redeploy only that service.
 4. On a manual run, tick `compare_with_baseline` to also start a second
    environment that runs only baseline images. Both environments get the same
    tests, and the run summary lists each one's URL and result side by side.
+5. Tests come from the shared suite in
+   [`knadendla/devin-ai-demos/env-tests`](https://github.com/knadendla/devin-ai-demos/tree/main/env-tests):
+   Playwright UI tests for the storefront and API tests per backend component,
+   run for the components the branch changed. Manual runs can set
+   `test_scope` (`changed` or `all`) and `test_types` (`both`, `ui` or `api`).
+   A full-scope run also runs the repo's own e2e suite. Each environment's
+   Playwright report is uploaded as an `env-tests-*` artifact.
+6. If the `READY_TO_MERGE_LABEL` variable is set, pull requests that pass get
+   that label and lose it when the tests fail.
 
 ## One-time setup
 
@@ -45,13 +54,15 @@ update can change one service's tag and redeploy only that service.
   make sure a Kubernetes agent is attached to the space.
 - In GitHub, add these settings to the repository:
 
-| Kind     | Name                | Value                                                  |
-| -------- | ------------------- | ------------------------------------------------------ |
-| Secret   | `TORQUE_TOKEN`      | Torque long-term API token                             |
-| Variable | `TORQUE_SPACE`      | Torque space name                                      |
-| Variable | `TORQUE_AGENT`      | Torque Kubernetes agent name                           |
-| Variable | `TORQUE_REPOSITORY` | Optional, repository name in Torque if not the default |
-| Variable | `TORQUE_HOSTNAME`   | Optional, Torque host if not `portal.qtorque.io`       |
+| Kind     | Name                   | Value                                                         |
+| -------- | ---------------------- | ------------------------------------------------------------- |
+| Secret   | `TORQUE_TOKEN`         | Torque long-term API token                                    |
+| Variable | `TORQUE_SPACE`         | Torque space name                                             |
+| Variable | `TORQUE_AGENT`         | Torque Kubernetes agent name                                  |
+| Variable | `TORQUE_REPOSITORY`    | Optional, repository name in Torque if not the default        |
+| Variable | `TORQUE_HOSTNAME`      | Optional, Torque host if not `portal.qtorque.io`              |
+| Variable | `READY_TO_MERGE_LABEL` | Optional, label added to PRs that pass, e.g. `ready-to-merge` |
+| Variable | `ENV_TESTS_REF`        | Optional, branch or tag of the test suite (default `main`)    |
 
 The cluster pulls images with the deploy job's own `GITHUB_TOKEN`, which is
 limited to this repository's packages and expires when the job ends, so no

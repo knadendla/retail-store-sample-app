@@ -10,6 +10,16 @@ on:
         description: Leave the environment running after the tests
         type: boolean
         default: false
+      test_scope:
+        description: Test only the changed components, or everything
+        type: choice
+        options: [changed, all]
+        default: changed
+      test_types:
+        description: Which tests to run
+        type: choice
+        options: [both, ui, api]
+        default: both
       compare_with_baseline:
         description: Also start a baseline-only environment and run the same tests on it
         type: boolean
@@ -44,6 +54,7 @@ jobs:
       tags: ${{ steps.plan.outputs.tags }}
       component_inputs: ${{ steps.plan.outputs.component_inputs }}
       baseline_inputs: ${{ steps.plan.outputs.baseline_inputs }}
+      changed: ${{ steps.plan.outputs.changed }}
       variants: ${{ steps.names.outputs.variants }}
       shared_tag: ${{ steps.plan.outputs.shared_tag }}
     steps:
@@ -178,25 +189,52 @@ jobs:
           fi
           echo "APP_URL=$APP_URL" >> "$GITHUB_ENV"
           echo "### $VARIANT environment: $APP_URL" >> "$GITHUB_STEP_SUMMARY"
+      - name: Check out the environment test suite
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ vars.ENV_TESTS_REPOSITORY || 'knadendla/devin-ai-demos' }}
+          ref: ${{ vars.ENV_TESTS_REF || 'main' }}
+          path: env-tests-src
+          persist-credentials: false
+      - name: Install Playwright
+        working-directory: env-tests-src/env-tests
+        env:
+          TEST_TYPES: ${{ inputs.test_types || 'both' }}
+        run: |
+          npm ci --no-audit --no-fund
+          if [ "$TEST_TYPES" != "api" ]; then
+            npx playwright install --with-deps chromium
+          fi
+      - name: Run UI and API tests
+        working-directory: env-tests-src/env-tests
+        env:
+          COMPONENTS: >-
+            ${{ (inputs.test_scope == 'all' || needs.plan.outputs.changed == 'all') && 'all'
+            || needs.plan.outputs.changed }}
+          TEST_TYPES: ${{ inputs.test_types || 'both' }}
+          RESULTS_DIR: ${{ github.workspace }}/env-test-results
+          CI: "true"
+        run: ./run.sh --repo retail-store-sample-app --url "$APP_URL" --components "$COMPONENTS" --types "$TEST_TYPES"
+      - name: Add test results to the summary
+        if: ${{ always() && steps.url.outcome == 'success' }}
+        run: |
+          if [ -f env-test-results/summary.md ]; then
+            cat env-test-results/summary.md >> "$GITHUB_STEP_SUMMARY"
+          fi
+      - name: Upload the test report
+        if: ${{ always() && steps.url.outcome == 'success' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: env-tests-${{ matrix.variant }}
+          path: env-test-results
+          retention-days: 14
       - name: Checkout code
+        if: ${{ inputs.test_scope == 'all' }}
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
-      - name: Wait for the store to respond
-        run: |
-          for _ in $(seq 1 60); do
-            curl -fsS -o /dev/null "$APP_URL/" && exit 0
-            sleep 10
-          done
-          echo "::error::$APP_URL did not respond within 10 minutes"
-          exit 1
-      - name: Smoke test the store pages
-        run: |
-          set -eux
-          curl -fsS -o /dev/null "$APP_URL/catalog"
-          curl -fsS -o /dev/null "$APP_URL/cart"
-          curl -fsS -o /dev/null "$APP_URL/home"
       - name: Run Cypress end-to-end tests against the environment
+        if: ${{ inputs.test_scope == 'all' }}
         run: bash src/e2e/scripts/run-docker.sh "$APP_URL"
       - name: Record the test result
         if: ${{ always() && steps.url.outcome == 'success' }}
@@ -212,3 +250,32 @@ jobs:
           torque_token: ${{ secrets.TORQUE_TOKEN }}
           torque_hostname: ${{ vars.TORQUE_HOSTNAME || 'portal.qtorque.io' }}
           environment_id: ${{ steps.start.outputs.environment_id }}
+
+  ready-to-merge:
+    name: Ready to merge
+    needs: [plan, environment]
+    if: >-
+      ${{ always() && github.event_name == 'pull_request' && vars.READY_TO_MERGE_LABEL != ''
+      && needs.environment.result != 'skipped' }}
+    runs-on: ubuntu-latest
+    permissions:
+      issues: write # create the label
+      pull-requests: write # add or remove it on the pull request
+    steps:
+      - name: Label the pull request
+        env:
+          GH_TOKEN: ${{ github.token }}
+          LABEL: ${{ vars.READY_TO_MERGE_LABEL }}
+          PR: ${{ github.event.pull_request.number }}
+          REPO: ${{ github.repository }}
+          RESULT: ${{ needs.environment.result }}
+        run: |
+          gh label create "$LABEL" --repo "$REPO" --color 0E8A16 \
+            --description "Deployed to Torque and passed the environment tests" 2> /dev/null || true
+          if [ "$RESULT" = "success" ]; then
+            gh pr edit "$PR" --repo "$REPO" --add-label "$LABEL"
+          else
+            gh pr edit "$PR" --repo "$REPO" --remove-label "$LABEL" || true
+            echo "::error::Environment tests did not pass ($RESULT); not ready to merge"
+            exit 1
+          fi
