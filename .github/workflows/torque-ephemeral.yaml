@@ -1,0 +1,207 @@
+name: Torque ephemeral environment
+
+on:
+  pull_request:
+  push:
+    branches: [demo-baseline-v1]
+  workflow_dispatch:
+    inputs:
+      keep_environment:
+        description: Leave the environment running after the tests
+        type: boolean
+        default: false
+      duration:
+        description: Environment lifetime in minutes before Torque ends it
+        type: string
+        default: "120"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: torque-ephemeral-${{ github.head_ref || github.ref_name }}
+  cancel-in-progress: true
+
+env:
+  BASELINE_BRANCH: demo-baseline-v1
+
+jobs:
+  plan:
+    name: Plan component builds
+    if: ${{ vars.TORQUE_SPACE != '' }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: read # check which baseline images exist
+    outputs:
+      image_repository: ${{ steps.names.outputs.image_repository }}
+      build_tag: ${{ steps.names.outputs.build_tag }}
+      update_baseline: ${{ steps.names.outputs.update_baseline }}
+      matrix: ${{ steps.plan.outputs.matrix }}
+      tags: ${{ steps.plan.outputs.tags }}
+      component_inputs: ${{ steps.plan.outputs.component_inputs }}
+      shared_tag: ${{ steps.plan.outputs.shared_tag }}
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Compute image repository and build tag
+        id: names
+        env:
+          REPOSITORY: ${{ github.repository }}
+          RUN_NUMBER: ${{ github.run_number }}
+          SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+          EVENT: ${{ github.event_name }}
+          REF_NAME: ${{ github.ref_name }}
+        run: |
+          echo "image_repository=ghcr.io/${REPOSITORY,,}" >> "$GITHUB_OUTPUT"
+          echo "build_tag=b${RUN_NUMBER}-${SHA:0:7}" >> "$GITHUB_OUTPUT"
+          if [ "$EVENT" != "pull_request" ] && [ "$REF_NAME" = "$BASELINE_BRANCH" ]; then
+            echo "update_baseline=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "update_baseline=false" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Log in to GHCR
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+      - name: Decide which components to build
+        id: plan
+        env:
+          BASE_REF: ${{ github.event.pull_request.base.sha || github.event.before || format('origin/{0}', env.BASELINE_BRANCH) }}
+          BUILD_TAG: ${{ steps.names.outputs.build_tag }}
+          IMAGE_TEMPLATE: ${{ steps.names.outputs.image_repository }}/retail-store-sample-{image}:{tag}
+          TAG_STYLE: plain
+        run: ./torque/scripts/plan-builds.sh torque/components.txt | tee -a "$GITHUB_STEP_SUMMARY"
+
+  build:
+    name: Build ${{ matrix.name }}
+    needs: plan
+    if: ${{ needs.plan.outputs.matrix != '[]' }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write # push images to GHCR
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.plan.outputs.matrix) }}
+    env:
+      REF: ${{ matrix.ref }}
+      BASELINE_REF: ${{ matrix.baseline_ref }}
+      UPDATE_BASELINE: ${{ needs.plan.outputs.update_baseline }}
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - name: Log in to GHCR
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - name: Build and push image
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: src/${{ matrix.name }}
+          push: true
+          tags: ${{ matrix.ref }}
+          cache-from: type=gha,scope=${{ matrix.name }}
+          cache-to: type=gha,mode=max,scope=${{ matrix.name }}
+      - name: Promote to baseline
+        if: ${{ env.UPDATE_BASELINE == 'true' }}
+        run: docker buildx imagetools create --tag "$BASELINE_REF" "$REF"
+
+  deploy:
+    name: Start Torque environment
+    needs: [plan, build]
+    if: >-
+      ${{ always() && github.event_name != 'push' && needs.plan.result == 'success'
+      && (needs.build.result == 'success' || needs.build.result == 'skipped') }}
+    permissions:
+      contents: read
+      packages: read # the cluster pulls images with this job's short-lived token
+    runs-on: ubuntu-latest
+    outputs:
+      environment_id: ${{ steps.start.outputs.environment_id }}
+      app_url: ${{ steps.url.outputs.app_url }}
+    steps:
+      - name: Start environment
+        id: start
+        uses: QualiTorque/torque-start-environment@95b563407904526a7a2a345eacdf1447e9c7cda1 # v1.0.4
+        with:
+          space: ${{ vars.TORQUE_SPACE }}
+          torque_token: ${{ secrets.TORQUE_TOKEN }}
+          blueprint_name: retail-store-sample-app
+          repository_name: ${{ vars.TORQUE_REPOSITORY || 'retail-store-sample-app' }}
+          branch: ${{ github.head_ref || github.ref_name }}
+          environment_name: retail-${{ needs.plan.outputs.build_tag }}
+          duration: ${{ inputs.duration || '120' }}
+          timeout: 40
+          inputs: >-
+            agent=${{ vars.TORQUE_AGENT }},
+            image_repository=${{ needs.plan.outputs.image_repository }},
+            registry_username=${{ github.actor }},
+            registry_password=${{ github.token }},
+            ${{ needs.plan.outputs.component_inputs }}
+      - name: Read the store URL from the environment outputs
+        id: url
+        env:
+          DETAILS: ${{ steps.start.outputs.environment_details }}
+        run: |
+          APP_URL=$(jq -r '[.. | objects | select(.name? == "app_url") | .value // empty] | first // empty' <<< "$DETAILS")
+          if [ -z "$APP_URL" ]; then
+            echo "::error::app_url output not found in the environment details"
+            exit 1
+          fi
+          echo "app_url=$APP_URL" >> "$GITHUB_OUTPUT"
+          echo "### Ephemeral environment: $APP_URL" >> "$GITHUB_STEP_SUMMARY"
+
+  test:
+    name: Test the running store
+    needs: deploy
+    if: ${{ always() && needs.deploy.result == 'success' }}
+    runs-on: ubuntu-latest
+    env:
+      APP_URL: ${{ needs.deploy.outputs.app_url }}
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - name: Wait for the store to respond
+        run: |
+          for _ in $(seq 1 60); do
+            curl -fsS -o /dev/null "$APP_URL/" && exit 0
+            sleep 10
+          done
+          echo "::error::$APP_URL did not respond within 10 minutes"
+          exit 1
+      - name: Smoke test the store pages
+        run: |
+          set -eux
+          curl -fsS -o /dev/null "$APP_URL/catalog"
+          curl -fsS -o /dev/null "$APP_URL/cart"
+          curl -fsS -o /dev/null "$APP_URL/home"
+      - name: Run Cypress end-to-end tests against the environment
+        run: bash src/e2e/scripts/run-docker.sh "$APP_URL"
+
+  teardown:
+    name: End Torque environment
+    needs: [deploy, test]
+    if: ${{ always() && needs.deploy.outputs.environment_id != '' && !inputs.keep_environment }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: End environment
+        uses: QualiTorque/torque-end-environment@b14506258395ec40de22df993cf2704965ace52a # v1.0.1
+        with:
+          space: ${{ vars.TORQUE_SPACE }}
+          torque_token: ${{ secrets.TORQUE_TOKEN }}
+          environment_id: ${{ needs.deploy.outputs.environment_id }}

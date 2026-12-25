@@ -1,0 +1,61 @@
+# Torque ephemeral environments
+
+`blueprints/retail-store-sample-app.yaml` is a [Quali Torque](https://docs.qtorque.io)
+blueprint that deploys the retail store sample into its own Kubernetes
+namespace. `.github/workflows/torque-ephemeral.yaml` uses it to test pull
+requests against a real running environment.
+
+## Blueprint flow
+
+Every microservice is a separate Helm release of its own chart in
+`src/<service>/chart`, with the same stateful backends as
+`src/app/helmfile.yaml`. Services with no dependencies deploy in parallel:
+
+```text
+prepare --+-- catalog (MySQL) ---------------------------+
+          +-- carts (DynamoDB Local) --------------------+-- ui -- smoke
+          +-- orders (PostgreSQL, RabbitMQ) --+----------+
+                                              +-- checkout (Redis)
+```
+
+`checkout` waits for `orders`, and `ui` waits for all four services. Every
+service has its own `<service>_tag` input; an empty value uses the chart's
+release version. Because each service is its own grain, a Torque environment
+update can change one service's tag and redeploy only that service.
+
+## Workflow
+
+1. `torque/scripts/plan-builds.sh` compares the branch with its base and
+   builds only the services listed in `torque/components.txt` whose sources
+   changed, plus any service that has no baseline image yet.
+2. Pushes to `demo-baseline-v1` also tag what they build as `baseline`. Pull
+   requests deploy their own images for the services they changed and the
+   baseline images for everything else.
+3. The workflow starts the environment, smoke tests the UI and runs the
+   Cypress e2e suite in `src/e2e`, then ends the environment unless
+   `keep_environment` is set on a manual run.
+
+## One-time setup
+
+- In Torque, connect this repository to a space under
+  **Automation > Repositories** with the name `retail-store-sample-app`, and
+  make sure a Kubernetes agent is attached to the space.
+- In GitHub, add these settings to the repository:
+
+| Kind     | Name                | Value                                                  |
+| -------- | ------------------- | ------------------------------------------------------ |
+| Secret   | `TORQUE_TOKEN`      | Torque long-term API token                             |
+| Variable | `TORQUE_SPACE`      | Torque space name                                      |
+| Variable | `TORQUE_AGENT`      | Torque Kubernetes agent name                           |
+| Variable | `TORQUE_REPOSITORY` | Optional, repository name in Torque if not the default |
+
+The cluster pulls images with the deploy job's own `GITHUB_TOKEN`, which is
+limited to this repository's packages and expires when the job ends, so no
+long-lived registry token is stored anywhere. If the GHCR packages are public,
+the pull secret is not needed at all.
+
+The workflow is skipped while `TORQUE_SPACE` is unset. Run it once on
+`demo-baseline-v1` (push or manual run) to publish the baseline images.
+
+The cluster must be able to provision `LoadBalancer` services so the runner
+can reach the store; the environment's `app_url` output holds the address.

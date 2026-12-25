@@ -1,0 +1,207 @@
+spec_version: 2
+description: >-
+  Ephemeral AWS retail store sample on Kubernetes. Each microservice is its own
+  Helm release with its own stateful backend (MySQL, DynamoDB Local, PostgreSQL +
+  RabbitMQ, Redis), deployed in dependency order with independent services in
+  parallel, so a single service can be updated in place. Each service's image tag
+  is its own input; an empty value uses the chart's release version.
+
+inputs:
+  agent:
+    type: agent
+    description: Torque agent (Kubernetes cluster) that hosts the environment
+  image_repository:
+    type: string
+    default: public.ecr.aws/aws-containers
+    description: Image repository prefix; services are pulled as <repository>/retail-store-sample-<service>:<tag>
+  registry_username:
+    type: string
+    default: ""
+    description: Registry user for private images (leave empty for public images)
+  registry_password:
+    type: string
+    sensitive: true
+    default: ""
+    description: Registry token with read:packages (leave empty for public images)
+  service_type:
+    type: string
+    default: LoadBalancer
+    allowed-values: ["LoadBalancer", "ClusterIP", "NodePort"]
+    description: Service type for the ui service, the store's entry point
+  cart_tag:
+    type: string
+    default: ""
+    description: Image tag for cart; empty uses the chart's release version
+  catalog_tag:
+    type: string
+    default: ""
+    description: Image tag for catalog; empty uses the chart's release version
+  checkout_tag:
+    type: string
+    default: ""
+    description: Image tag for checkout; empty uses the chart's release version
+  orders_tag:
+    type: string
+    default: ""
+    description: Image tag for orders; empty uses the chart's release version
+  ui_tag:
+    type: string
+    default: ""
+    description: Image tag for ui; empty uses the chart's release version
+
+outputs:
+  app_url:
+    kind: link
+    quick: true
+    value: "{{ .grains.ui.scripts.post-helm-install.outputs.url }}"
+  namespace:
+    value: "retail-{{ envId | downcase }}"
+
+grains:
+  prepare:
+    kind: shell
+    spec:
+      agent:
+        name: "{{ .inputs.agent }}"
+      env-vars:
+        - NAMESPACE: "retail-{{ envId | downcase }}"
+        - REGISTRY_USERNAME: "{{ .inputs.registry_username }}"
+        - REGISTRY_PASSWORD: "{{ .inputs.registry_password }}"
+      activities:
+        deploy:
+          commands:
+            - name: namespace
+              command: >-
+                kubectl create namespace "$NAMESPACE" --dry-run=client -o yaml | kubectl apply -f - &&
+                if [ -n "$REGISTRY_PASSWORD" ]; then
+                kubectl -n "$NAMESPACE" create secret docker-registry ghcr-pull --docker-server=ghcr.io
+                --docker-username="$REGISTRY_USERNAME" --docker-password="$REGISTRY_PASSWORD"
+                --dry-run=client -o yaml | kubectl apply -f - ;
+                fi
+        destroy:
+          commands:
+            - 'kubectl delete namespace "$NAMESPACE" --ignore-not-found --wait=false'
+
+  catalog:
+    kind: helm
+    depends-on: prepare
+    spec:
+      source:
+        store: retail-store-sample-app
+        path: src/catalog/chart
+      agent:
+        name: "{{ .inputs.agent }}"
+      target-namespace: "retail-{{ envId | downcase }}"
+      command-arguments: "--wait --timeout 15m"
+      inputs:
+        - fullnameOverride: catalog
+        - image.repository: "{{ .inputs.image_repository }}/retail-store-sample-catalog"
+        - image.tag: "{{ .inputs.catalog_tag }}"
+        - imagePullSecrets[0].name: ghcr-pull
+        - app.persistence.provider: "mysql"
+        - mysql.create: "true"
+
+  carts:
+    kind: helm
+    depends-on: prepare
+    spec:
+      source:
+        store: retail-store-sample-app
+        path: src/cart/chart
+      agent:
+        name: "{{ .inputs.agent }}"
+      target-namespace: "retail-{{ envId | downcase }}"
+      command-arguments: "--wait --timeout 15m"
+      inputs:
+        - fullnameOverride: carts
+        - image.repository: "{{ .inputs.image_repository }}/retail-store-sample-cart"
+        - image.tag: "{{ .inputs.cart_tag }}"
+        - imagePullSecrets[0].name: ghcr-pull
+        - app.persistence.provider: "dynamodb"
+        - dynamodb.create: "true"
+
+  orders:
+    kind: helm
+    depends-on: prepare
+    spec:
+      source:
+        store: retail-store-sample-app
+        path: src/orders/chart
+      agent:
+        name: "{{ .inputs.agent }}"
+      target-namespace: "retail-{{ envId | downcase }}"
+      command-arguments: "--wait --timeout 15m"
+      inputs:
+        - fullnameOverride: orders
+        - image.repository: "{{ .inputs.image_repository }}/retail-store-sample-orders"
+        - image.tag: "{{ .inputs.orders_tag }}"
+        - imagePullSecrets[0].name: ghcr-pull
+        - app.persistence.provider: "postgres"
+        - app.messaging.provider: "rabbitmq"
+        - postgresql.create: "true"
+        - rabbitmq.create: "true"
+
+  checkout:
+    kind: helm
+    depends-on: orders
+    spec:
+      source:
+        store: retail-store-sample-app
+        path: src/checkout/chart
+      agent:
+        name: "{{ .inputs.agent }}"
+      target-namespace: "retail-{{ envId | downcase }}"
+      command-arguments: "--wait --timeout 15m"
+      inputs:
+        - fullnameOverride: checkout
+        - image.repository: "{{ .inputs.image_repository }}/retail-store-sample-checkout"
+        - image.tag: "{{ .inputs.checkout_tag }}"
+        - imagePullSecrets[0].name: ghcr-pull
+        - app.persistence.provider: "redis"
+        - app.endpoints.orders: "http://orders:80"
+        - redis.create: "true"
+
+  ui:
+    kind: helm
+    depends-on: catalog, carts, checkout, orders
+    spec:
+      source:
+        store: retail-store-sample-app
+        path: src/ui/chart
+      agent:
+        name: "{{ .inputs.agent }}"
+      target-namespace: "retail-{{ envId | downcase }}"
+      command-arguments: "--wait --timeout 15m"
+      inputs:
+        - fullnameOverride: ui
+        - image.repository: "{{ .inputs.image_repository }}/retail-store-sample-ui"
+        - image.tag: "{{ .inputs.ui_tag }}"
+        - imagePullSecrets[0].name: ghcr-pull
+        - app.endpoints.catalog: "http://catalog:80"
+        - app.endpoints.carts: "http://carts:80"
+        - app.endpoints.checkout: "http://checkout:80"
+        - app.endpoints.orders: "http://orders:80"
+        - service.type: "{{ .inputs.service_type }}"
+      scripts:
+        post-helm-install:
+          source:
+            store: retail-store-sample-app
+            path: torque/scripts/get-service-url.sh
+          arguments: "retail-{{ envId | downcase }} ui 80"
+          outputs:
+            - url
+
+  smoke:
+    kind: shell
+    depends-on: ui
+    spec:
+      agent:
+        name: "{{ .inputs.agent }}"
+      env-vars:
+        - STORE: "http://ui.retail-{{ envId | downcase }}.svc.cluster.local"
+      activities:
+        deploy:
+          commands:
+            - 'curl -fsS --retry 30 --retry-delay 10 --retry-all-errors -o /dev/null "$STORE/home"'
+            - 'curl -fsS --retry 10 --retry-delay 10 --retry-all-errors -o /dev/null "$STORE/catalog"'
+            - 'curl -fsS --retry 10 --retry-delay 10 --retry-all-errors -o /dev/null "$STORE/cart"'
