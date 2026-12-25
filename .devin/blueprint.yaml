@@ -92,6 +92,8 @@ knowledge:
     contents: |
       Before opening a PR: lint, unit and integration tests pass; the branch is
       deployed with Docker Compose and every service is healthy; e2e passes at
-      or above the baseline. Paste the command output into the PR. Open the PR
+      or above the baseline; the env-tests command from the issue's regression
+      commands passes against http://localhost:8888. Paste the command output
+      and the env-tests summary into the PR. Open the PR
       against demo-baseline-v1 and leave it unmerged. Never push to main or
       demo-baseline-v1.
