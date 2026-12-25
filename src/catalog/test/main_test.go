@@ -20,8 +20,8 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"fmt"
 	"log"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -42,9 +42,10 @@ var dbConfig config.DatabaseConfiguration
 
 func TestMain(m *testing.M) {
 	ctx := context.Background()
-	container, port, _ := prepareContainer(ctx)
-
-	endpoint := fmt.Sprintf("localhost:%s", port)
+	container, endpoint, err := prepareContainer(ctx)
+	if err != nil {
+		log.Fatalf("TestContainers: failed to start database container: %v", err)
+	}
 
 	dbConfig = config.DatabaseConfiguration{
 		Type:           "mysql",
@@ -113,13 +114,20 @@ func prepareContainer(ctx context.Context) (testcontainers.Container, string, er
 		return nil, "", err
 	}
 
+	// Resolve host and port from the container runtime rather than assuming
+	// localhost, so the tests also work with remote or CI Docker hosts.
+	host, err := container.Host(ctx)
+	if err != nil {
+		return nil, "", err
+	}
+
 	mappedPort, err := container.MappedPort(ctx, "3306")
 	if err != nil {
 		return nil, "", err
 	}
 
 	log.Printf("TestContainers: container %s is now running\n", req.Image)
-	return container, mappedPort.Port(), nil
+	return container, net.JoinHostPort(host, mappedPort.Port()), nil
 }
 
 func makeRequest(method, url string, body interface{}) *httptest.ResponseRecorder {
