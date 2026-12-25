@@ -26,7 +26,7 @@ initialize: |
     key=$(printf '%s' "$group" | tr '[:lower:]' '[:upper:]')
     image_variable="DEVIN_${key}_IMAGE"
     archive_variable="FILE_${key}_IMAGE_TAR_GZ"
-    tag=ubi9-2026-12-25
+    tag=noble-2026-12-25
     [ "$group" = testing ] && tag=playwright-1.65.2-noble
     image="${!image_variable:-ghcr.io/knadendla/devin-base-images-tools/$group:$tag}"
     archive="${!archive_variable:-}"
