@@ -38,7 +38,7 @@ update can change one service's tag and redeploy only that service.
    environment that runs only baseline images. Both environments get the same
    tests, and the run summary lists each one's URL and result side by side.
 5. Tests come from the shared suite in
-   [`knadendla/devin-ai-demos/env-tests`](https://github.com/knadendla/devin-ai-demos/tree/main/env-tests):
+   [`knadendla/demo-verification-suite/env-tests`](https://github.com/knadendla/demo-verification-suite/tree/main/env-tests):
    Playwright UI tests for the storefront and API tests per backend component,
    run for the components the branch changed. Manual runs can set
    `test_scope` (`changed` or `all`) and `test_types` (`both`, `ui` or `api`).

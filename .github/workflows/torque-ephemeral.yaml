@@ -248,7 +248,7 @@ jobs:
       - name: Check out the environment test suite
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          repository: ${{ vars.ENV_TESTS_REPOSITORY || 'knadendla/devin-ai-demos' }}
+          repository: ${{ vars.ENV_TESTS_REPOSITORY || 'knadendla/demo-verification-suite' }}
           ref: ${{ vars.ENV_TESTS_REF || 'main' }}
           path: env-tests-src
           persist-credentials: false

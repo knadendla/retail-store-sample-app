@@ -8,51 +8,51 @@
 # Docs: https://docs.devin.ai/onboard-devin/environment/git-backed-blueprints
 #       https://docs.devin.ai/onboard-devin/environment/blueprint-reference
 #
-# Toolchain comes from the repo's own .mise.toml (Java 21, Maven 3.9, Go 1.25,
-# Node 22), the same file developers use locally, so Devin and humans build
-# with identical versions. Devin's default image (Ubuntu 22.04) has an older
-# OpenJDK, Node via nvm, Yarn and Docker with Compose, but no Go.
+# Reuse prebuilt Java, Node, Go, platform and testing images. The organization blueprint
+# may preload them; otherwise this project loads an archive or pulls each image.
+# Apply devin-base-images-tools/.devin/organization.yaml at organization level.
+# Docker Engine and Compose must already be available on the Devin host.
 
 initialize: |
-  set -eux
-
-  # 1. mise, then the pinned toolchain from .mise.toml (this runs in the repo root)
-  curl -fsSL https://mise.run | sh
-  export PATH="$HOME/.local/bin:$HOME/.local/share/mise/shims:$PATH"
-  echo 'export PATH="$HOME/.local/bin:$HOME/.local/share/mise/shims:$PATH"' \
-    | sudo tee /etc/profile.d/mise.sh >/dev/null
-  echo "PATH=$HOME/.local/bin:$HOME/.local/share/mise/shims:$PATH" >> "$ENVRC"
-  mise trust
-  mise install java maven go node
-  corepack enable        # yarn 4 from packageManager in package.json
-  mise reshim            # after corepack, so a yarn shim exists
-  yarn --version
-
-  # 2. Docker + Compose: preinstalled on Devin's default image, so this is a
-  #    no-op there. Kept for the minimal ubuntu:24.04/26.04 images.
-  if ! command -v docker >/dev/null 2>&1; then
-    curl -fsSL https://get.docker.com | sudo sh
-  fi
-  sudo usermod -aG docker "$USER" || true
-  sudo systemctl enable --now docker || sudo service docker start || true
-
-  # 3. Prebuilt testing image (Playwright 1.65.2 with browsers) from
-  #    devin-base-images-tools, used by the env-tests in every issue. Pulled once
-  #    into the snapshot and checked offline. Override with DEVIN_TESTING_IMAGE.
-  testing_image="${DEVIN_TESTING_IMAGE:-ghcr.io/knadendla/devin-base-images-tools/testing:playwright-1.65.2-noble}"
-  sudo docker pull "$testing_image"
-  sudo docker run --rm --init --shm-size=1g --network none "$testing_image" \
-    python3.12 /opt/devin-tools/verify_tools.py /opt/devin-tools/testing/mise.toml
+  set -euo pipefail
+  export PATH="$HOME/.local/bin:$PATH"
+  # Devin applies the organization blueprint first; its command is inherited.
+  command -v developer-tools
+  docker info >/dev/null
+  docker compose version
+  for group in java node go platform testing; do
+    key=$(printf '%s' "$group" | tr '[:lower:]' '[:upper:]')
+    image_variable="DEVIN_${key}_IMAGE"
+    archive_variable="FILE_${key}_IMAGE_TAR_GZ"
+    tag=ubi9-2026-12-25
+    options=(--rm --network none)
+    if [ "$group" = testing ]; then
+      tag=playwright-1.65.2-noble
+      options+=(--init --shm-size=1g)
+    fi
+    image="${!image_variable:-ghcr.io/knadendla/devin-base-images-tools/$group:$tag}"
+    archive="${!archive_variable:-}"
+    if [ -n "$archive" ]; then
+      docker load --input "$archive"
+    fi
+    if ! docker image inspect "$image" >/dev/null 2>&1; then
+      docker pull "$image"
+    fi
+    docker run "${options[@]}" "$image" \
+      python3.12 /opt/devin-tools/verify_tools.py "/opt/devin-tools/$group/mise.toml"
+  done
 
 maintenance: |
-  set -eux
-  # Dependencies only; runs on every build from the repo root.
-  yarn install --immutable
-  (cd src/checkout && yarn install --immutable)
-  (cd src/e2e && yarn install --immutable)
-  (cd src/catalog && go mod download)
+  set -euo pipefail
+  export PATH="$HOME/.local/bin:$PATH"
+  # Root tooling is used in containers; do not install host Git hooks.
+  developer-tools node . node@22 -- yarn install --immutable --mode=skip-builds
+  developer-tools node src/checkout node@22 -- yarn install --immutable
+  # Cypress itself runs in src/e2e/Dockerfile.run, not the Node tool image.
+  developer-tools node src/e2e node@22 -- env CYPRESS_INSTALL_BINARY=0 yarn install --immutable
+  developer-tools go src/catalog go@1.25 -- go mod download
   for svc in cart orders ui; do
-    (cd "src/$svc" && ./mvnw -q --no-transfer-progress dependency:go-offline) || true
+    developer-tools java "src/$svc" java@openjdk-21 maven@3.9.1 -- mvn -q --no-transfer-progress dependency:go-offline
   done
   # env-tests next to the repo, where the issues' commands expect them. Not
   # fatal, so the build still works if the test repo is unreachable.
@@ -63,27 +63,61 @@ maintenance: |
   fi
 
 knowledge:
+  - name: tool-images
+    contents: |
+      This project selects Java, Node, Go, platform and testing images from devin-base-images-tools.
+      Existing organization-loaded images are reused. Only missing images are pulled.
+      Override with DEVIN_JAVA_IMAGE, DEVIN_NODE_IMAGE, DEVIN_GO_IMAGE,
+      DEVIN_PLATFORM_IMAGE and DEVIN_TESTING_IMAGE; prefer published digests.
+      Offline image archives use FILE_JAVA_IMAGE_TAR_GZ, FILE_NODE_IMAGE_TAR_GZ,
+      FILE_GO_IMAGE_TAR_GZ, FILE_PLATFORM_IMAGE_TAR_GZ and FILE_TESTING_IMAGE_TAR_GZ.
+      Configure private registry authentication separately.
+      Java/Node/Go are UBI 9; Playwright uses Ubuntu. Docker and Compose run on the host.
+      The organization blueprint supplies developer-tools. The commands below select
+      OpenJDK 21/Maven 3.9.1, Node 22/Yarn 4.11.0 or Go 1.25.
+      Maven matches the existing wrapper version. Each image contains one tool group;
+      use the commands below for the mixed-language build instead of cross-language Nx tasks.
+      The runner selects tools before entering the project so its broad .mise.toml
+      does not trigger installation of unrelated infrastructure tools.
+      Output files are owned by the invoking user. Dependency caches persist under
+      ~/.cache/developer-tools/. Prepare dependencies, Maven plugins,
+      Cypress and Testcontainers images before disconnected use.
+      --docker grants trusted tests access to the Linux host Docker socket and host network.
+
   - name: build
     contents: |
-      Build all services: yarn nx run-many -t build --projects=tag:service
-      One service: yarn nx run <cart|catalog|checkout|orders|ui>:build
-      If a first Maven build fails with NoSuchFileException under ~/.m2, rerun:
-      parallel builds raced while filling the empty cache.
+      Run from the repository root. Build Java services serially:
+        for svc in cart orders ui; do
+          developer-tools java "src/$svc" java@openjdk-21 maven@3.9.1 -- mvn --no-transfer-progress -DskipTests package || exit
+        done
+        developer-tools go src/catalog go@1.25 -- go build -o dist/main main.go
+        developer-tools node src/checkout node@22 -- yarn build
+      For one service, run its corresponding command only.
 
   - name: lint
     contents: |
-      yarn nx run-many -t lint --projects=tag:service
-      Java services use checkstyle via ./mvnw; checkout uses eslint (yarn lint).
-      Go code must be gofmt-clean (enforced by the lefthook pre-commit hook).
+      After building, run Java Checkstyle, checkout ESLint and Go formatting checks:
+        for svc in cart orders ui; do
+          developer-tools java "src/$svc" java@openjdk-21 maven@3.9.1 -- mvn checkstyle:checkstyle || exit
+        done
+        developer-tools node src/checkout node@22 -- yarn lint
+        developer-tools go src/catalog go@1.25 -- bash -euc 'test -z "$(gofmt -l .)"'
+      Root formatting tools: developer-tools node . node@22 -- yarn prettier --check <files>
 
   - name: test
     contents: |
-      Unit:        yarn nx run-many -t test --projects=tag:service
-      Integration: yarn nx run-many -t test:integration --projects=tag:service
-      Integration tests use Testcontainers and need a running Docker daemon.
-      Baseline: all pass. Note catalog's unit `test` target is `exit 0`; its
-      real tests are integration tests in src/catalog/test. Checkout has no
-      unit specs yet.
+      Unit tests (after building):
+        for svc in cart orders ui; do
+          developer-tools java "src/$svc" java@openjdk-21 maven@3.9.1 -- mvn test -DexcludedGroups=integration || exit
+        done
+      Testcontainers integration tests on the Linux Devin host:
+        developer-tools --docker java src/cart java@openjdk-21 maven@3.9.1 -- env AWS_ACCESS_KEY_ID=dummy AWS_SECRET_ACCESS_KEY=dummy mvn test -Dgroups=integration
+        developer-tools --docker java src/orders java@openjdk-21 maven@3.9.1 -- mvn clean test -Dgroups=integration
+        developer-tools --docker java src/ui java@openjdk-21 maven@3.9.1 -- mvn test -Dgroups=integration
+        developer-tools --docker go src/catalog go@1.25 -- go test -v ./test/...
+        developer-tools --docker node src/checkout node@22 -- yarn test:integration
+      Catalog's unit target and checkout's unit script are placeholders; use their
+      integration tests. Testcontainers downloads its service images unless cached.
 
   - name: run
     contents: |
@@ -108,7 +142,7 @@ knowledge:
       Every issue's regression commands end with the environment tests from
       demo-verification-suite (cloned to ../demo-verification-suite). With the
       app running, run the line from the issue, for example:
-        ../demo-verification-suite/env-tests/run-in-image.sh --repo retail-store-sample-app --url http://localhost:8888 --components <changed>
+        ENV_TESTS_IMAGE="${DEVIN_TESTING_IMAGE:-ghcr.io/knadendla/devin-base-images-tools/testing:playwright-1.65.2-noble}" ../demo-verification-suite/env-tests/run-in-image.sh --repo retail-store-sample-app --url http://localhost:8888 --components <changed>
       It runs Playwright UI and API tests inside the prebuilt testing image
       (already in this snapshot), so do not install Playwright or browsers on
       the machine. Results: ../demo-verification-suite/env-tests/results/
