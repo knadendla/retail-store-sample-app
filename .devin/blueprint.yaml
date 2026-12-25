@@ -36,6 +36,14 @@ initialize: |
   sudo usermod -aG docker "$USER" || true
   sudo systemctl enable --now docker || sudo service docker start || true
 
+  # 3. Prebuilt testing image (Playwright 1.65.2 with browsers) from
+  #    devin-base-images-tools, used by the env-tests in every issue. Pulled once
+  #    into the snapshot and checked offline. Override with DEVIN_TESTING_IMAGE.
+  testing_image="${DEVIN_TESTING_IMAGE:-ghcr.io/knadendla/devin-base-images-tools/testing:playwright-1.65.2-noble}"
+  sudo docker pull "$testing_image"
+  sudo docker run --rm --init --shm-size=1g --network none "$testing_image" \
+    python3.12 /opt/devin-tools/verify_tools.py /opt/devin-tools/testing/mise.toml
+
 maintenance: |
   set -eux
   # Dependencies only; runs on every build from the repo root.
@@ -46,6 +54,13 @@ maintenance: |
   for svc in cart orders ui; do
     (cd "src/$svc" && ./mvnw -q --no-transfer-progress dependency:go-offline) || true
   done
+  # env-tests next to the repo, where the issues' commands expect them. Not
+  # fatal, so the build still works if the test repo is unreachable.
+  if [ -d ../demo-verification-suite/.git ]; then
+    git -C ../demo-verification-suite pull -q --ff-only || true
+  else
+    git clone -q https://github.com/knadendla/demo-verification-suite ../demo-verification-suite || true
+  fi
 
 knowledge:
   - name: build
@@ -87,6 +102,17 @@ knowledge:
         bash src/e2e/scripts/run-docker.sh --network app_default 'http://ui:8080'
       Baseline: 14 passed, 6 pending (search specs; search disabled by default).
       The suite is Cypress (src/e2e/cypress/e2e, page objects in cypress/pages).
+
+  - name: env-tests
+    contents: |
+      Every issue's regression commands end with the environment tests from
+      demo-verification-suite (cloned to ../demo-verification-suite). With the
+      app running, run the line from the issue, for example:
+        ../demo-verification-suite/env-tests/run-in-image.sh --repo retail-store-sample-app --url http://localhost:8888 --components <changed>
+      It runs Playwright UI and API tests inside the prebuilt testing image
+      (already in this snapshot), so do not install Playwright or browsers on
+      the machine. Results: ../demo-verification-suite/env-tests/results/
+      (summary.md for the PR, html/ for details).
 
   - name: definition-of-done
     contents: |
