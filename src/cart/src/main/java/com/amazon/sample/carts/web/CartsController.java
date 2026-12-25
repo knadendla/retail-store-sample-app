@@ -120,6 +120,12 @@ public class CartsController {
     @PathVariable String customerId,
     @RequestBody Item item
   ) {
+    log.info(
+      "Adding item {} (quantity {}) to cart for customer {}",
+      item.getItemId(),
+      item.getQuantity(),
+      customerId
+    );
     return Item.from(
       this.service.add(
           customerId,
