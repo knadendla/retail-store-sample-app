@@ -28,7 +28,6 @@ env:
 jobs:
   plan:
     name: Plan component builds
-    if: ${{ vars.TORQUE_SPACE != '' }}
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -123,7 +122,7 @@ jobs:
     name: Start Torque environment
     needs: [plan, build]
     if: >-
-      ${{ always() && github.event_name != 'push' && needs.plan.result == 'success'
+      ${{ always() && vars.TORQUE_SPACE != '' && github.event_name != 'push' && needs.plan.result == 'success'
       && (needs.build.result == 'success' || needs.build.result == 'skipped') }}
     permissions:
       contents: read
@@ -139,6 +138,7 @@ jobs:
         with:
           space: ${{ vars.TORQUE_SPACE }}
           torque_token: ${{ secrets.TORQUE_TOKEN }}
+          torque_hostname: ${{ vars.TORQUE_HOSTNAME || 'portal.qtorque.io' }}
           blueprint_name: retail-store-sample-app
           repository_name: ${{ vars.TORQUE_REPOSITORY || 'retail-store-sample-app' }}
           branch: ${{ github.head_ref || github.ref_name }}
@@ -204,4 +204,5 @@ jobs:
         with:
           space: ${{ vars.TORQUE_SPACE }}
           torque_token: ${{ secrets.TORQUE_TOKEN }}
+          torque_hostname: ${{ vars.TORQUE_HOSTNAME || 'portal.qtorque.io' }}
           environment_id: ${{ needs.deploy.outputs.environment_id }}

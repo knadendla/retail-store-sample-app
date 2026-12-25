@@ -48,13 +48,15 @@ update can change one service's tag and redeploy only that service.
 | Variable | `TORQUE_SPACE`      | Torque space name                                      |
 | Variable | `TORQUE_AGENT`      | Torque Kubernetes agent name                           |
 | Variable | `TORQUE_REPOSITORY` | Optional, repository name in Torque if not the default |
+| Variable | `TORQUE_HOSTNAME`   | Optional, Torque host if not `portal.qtorque.io`       |
 
 The cluster pulls images with the deploy job's own `GITHUB_TOKEN`, which is
 limited to this repository's packages and expires when the job ends, so no
 long-lived registry token is stored anywhere. If the GHCR packages are public,
 the pull secret is not needed at all.
 
-The workflow is skipped while `TORQUE_SPACE` is unset. Run it once on
+Images are built and pushed even without Torque; deploying, testing and
+ending the environment are skipped while `TORQUE_SPACE` is unset. Run it once on
 `demo-baseline-v1` (push or manual run) to publish the baseline images.
 
 The cluster must be able to provision `LoadBalancer` services so the runner
