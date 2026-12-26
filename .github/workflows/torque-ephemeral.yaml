@@ -6,6 +6,10 @@ on:
     branches: [demo-baseline-v1]
   workflow_dispatch:
     inputs:
+      rebuild_all:
+        description: Build and scan every component, not only the changed ones (on demo-baseline-v1 this also refreshes the baseline images and reports them to Linear)
+        type: boolean
+        default: false
       keep_environment:
         description: Leave the environment running after the tests
         type: boolean
@@ -98,7 +102,10 @@ jobs:
           BUILD_TAG: ${{ steps.names.outputs.build_tag }}
           IMAGE_TEMPLATE: ${{ steps.names.outputs.image_repository }}/retail-store-sample-{image}:{tag}
           TAG_STYLE: plain
-        run: ./torque/scripts/plan-builds.sh torque/components.txt | tee -a "$GITHUB_STEP_SUMMARY"
+          REBUILD_ALL: ${{ inputs.rebuild_all }}
+        run: |
+          if [ "$REBUILD_ALL" = "true" ]; then BASE_REF=""; fi # empty BASE_REF builds everything
+          ./torque/scripts/plan-builds.sh torque/components.txt | tee -a "$GITHUB_STEP_SUMMARY"
 
   build:
     name: Build ${{ matrix.name }}
