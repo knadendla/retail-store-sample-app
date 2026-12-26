@@ -28,12 +28,12 @@ jobs:
     permissions:
       contents: read
       security-events: read # code scanning alerts
-    uses: knadendla/demo-todo-items/.github/workflows/report-cves-to-linear.yml@ba6c9f2733daf7bee5bbcc0da8d39bb7250c7cb6 # main
+    uses: knadendla/demo-todo-items/.github/workflows/report-cves-to-linear.yml@01b31857f1d9df4cfb60fdbef4ecce562ea34724 # main
     with:
       repo: retail-store-sample-app
       artifact: ""
       scan_baseline: true
-      tools_ref: ba6c9f2733daf7bee5bbcc0da8d39bb7250c7cb6
+      tools_ref: 01b31857f1d9df4cfb60fdbef4ecce562ea34724
     secrets:
       LINEAR_API_KEY: ${{ secrets.LINEAR_API_KEY }}
       SECURITY_ALERTS_TOKEN: ${{ secrets.SECURITY_ALERTS_TOKEN }}
