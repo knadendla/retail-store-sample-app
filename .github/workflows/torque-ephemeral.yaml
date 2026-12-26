@@ -108,21 +108,24 @@ jobs:
           ./torque/scripts/plan-builds.sh torque/components.txt | tee -a "$GITHUB_STEP_SUMMARY"
 
   unit-tests:
-    name: Unit tests (placeholder)
+    name: Unit tests ${{ matrix.name }}
     needs: plan
     if: ${{ needs.plan.outputs.matrix != '[]' }}
     runs-on: ubuntu-latest
-    env:
-      MATRIX: ${{ needs.plan.outputs.matrix }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.plan.outputs.matrix) }}
     steps:
-      - name: Unit tests per component
-        # Placeholder: add each component's unit test command here. A failing test stops the
-        # pipeline before anything is built.
-        run: |
-          echo "### Unit tests (placeholder, not run yet)" >> "$GITHUB_STEP_SUMMARY"
-          jq -r '.[].name' <<< "$MATRIX" | while read -r name; do
-            echo "- $name: no unit tests wired in yet" >> "$GITHUB_STEP_SUMMARY"
-          done
+      - name: Checkout code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Run the unit tests
+        # torque/scripts/unit-tests.sh says which tests each component has; a failure stops the build
+        env:
+          COMPONENT: ${{ matrix.name }}
+        run: ./torque/scripts/unit-tests.sh "$COMPONENT"
 
   build:
     name: Build ${{ matrix.name }}
@@ -229,10 +232,10 @@ jobs:
     permissions:
       contents: read
       security-events: read # code scanning alerts
-    uses: knadendla/demo-todo-items/.github/workflows/report-cves-to-linear.yml@ba6c9f2733daf7bee5bbcc0da8d39bb7250c7cb6 # main
+    uses: knadendla/demo-todo-items/.github/workflows/report-cves-to-linear.yml@01b31857f1d9df4cfb60fdbef4ecce562ea34724 # main
     with:
       repo: retail-store-sample-app
-      tools_ref: ba6c9f2733daf7bee5bbcc0da8d39bb7250c7cb6
+      tools_ref: 01b31857f1d9df4cfb60fdbef4ecce562ea34724
     secrets:
       LINEAR_API_KEY: ${{ secrets.LINEAR_API_KEY }}
       SECURITY_ALERTS_TOKEN: ${{ secrets.SECURITY_ALERTS_TOKEN }}
@@ -438,7 +441,7 @@ jobs:
           {
             echo "Baseline images built from \`$SHA\` and promoted to \`:baseline\`."
             echo ""
-            echo "- Unit tests: placeholder, not run yet"
+            echo "- Unit tests: passed (see torque/scripts/unit-tests.sh for what each component runs)"
             echo "- CVE scan: $SCAN_RESULT (findings are reported to Linear)"
             echo "- Environment tests: $tests"
             echo ""

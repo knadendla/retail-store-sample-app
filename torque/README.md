@@ -29,7 +29,7 @@ Every push to `demo-baseline-v1` (and a manual run with `rebuild_all`) runs the 
 `torque-ephemeral`:
 
 1. **Plan**: which components changed (all with `rebuild_all`).
-2. **Unit tests**: placeholder for now; add each component's test command there.
+2. **Unit tests** per component (`torque/scripts/unit-tests.sh`); a failure stops the build.
 3. **Build** each component's image (tagged with the run, e.g. `b42-1a2b3c4`).
 4. **CVE scan** with Trivy; findings and the repo's GitHub alerts go to its Linear project.
 5. **Tag** the images with the release version, e.g. `v2026.12.26-42`.
