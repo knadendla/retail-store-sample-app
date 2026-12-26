@@ -197,6 +197,22 @@ jobs:
           path: cve-results
           retention-days: 30
 
+  cve-to-linear:
+    name: Report baseline CVEs to Linear
+    needs: [plan, scan-images]
+    # Only when this run pushed new baseline images; pull request builds never touch Linear.
+    if: >-
+      ${{ always() && needs.plan.outputs.update_baseline == 'true'
+      && (needs.scan-images.result == 'success' || needs.scan-images.result == 'failure') }}
+    permissions:
+      contents: read
+    uses: knadendla/demo-todo-items/.github/workflows/report-cves-to-linear.yml@1b4770c7c4c8de00e0be502637a4b256d7ce1b72 # main
+    with:
+      repo: retail-store-sample-app
+      tools_ref: 1b4770c7c4c8de00e0be502637a4b256d7ce1b72
+    secrets:
+      LINEAR_API_KEY: ${{ secrets.LINEAR_API_KEY }}
+
   environment:
     name: ${{ matrix.variant }} environment
     needs: [plan, build]
