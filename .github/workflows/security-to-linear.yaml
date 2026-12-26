@@ -1,0 +1,37 @@
+name: Security findings to Linear
+
+# Daily: keep this repo's GitHub security alerts in its Linear project (team KIS, project
+# retail-store-sample-app): Dependabot alerts -> DEP-* issues (one per manifest), code scanning alerts ->
+# CODE-* (one per component), secret scanning alerts -> SECRET-* (link only, never the secret).
+# Issues close when GitHub shows none of their alerts open. Container CVEs are reported by
+# torque-ephemeral when it builds new baseline images.
+#
+# Needs secret LINEAR_API_KEY, and for Dependabot and secret scanning alerts SECURITY_ALERTS_TOKEN
+# (fine-grained token on this repo: Dependabot alerts and Secret scanning alerts, read).
+
+on:
+  schedule:
+    - cron: "41 6 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: security-to-linear
+  cancel-in-progress: false
+
+jobs:
+  report:
+    name: GitHub alerts to Linear
+    permissions:
+      contents: read
+      security-events: read # code scanning alerts
+    uses: knadendla/demo-todo-items/.github/workflows/report-cves-to-linear.yml@b8c5fc54f1e47aaae2c11f6c3f62392b91b6e0c1 # main
+    with:
+      repo: retail-store-sample-app
+      artifact: ""
+      tools_ref: b8c5fc54f1e47aaae2c11f6c3f62392b91b6e0c1
+    secrets:
+      LINEAR_API_KEY: ${{ secrets.LINEAR_API_KEY }}
+      SECURITY_ALERTS_TOKEN: ${{ secrets.SECURITY_ALERTS_TOKEN }}
