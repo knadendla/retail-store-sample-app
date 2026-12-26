@@ -198,20 +198,23 @@ jobs:
           retention-days: 30
 
   cve-to-linear:
-    name: Report baseline CVEs to Linear
+    name: Report baseline security findings to Linear
     needs: [plan, scan-images]
-    # Only when this run pushed new baseline images; pull request builds never touch Linear.
+    # Only when this run pushed new baseline images: the container scan and the repo's GitHub
+    # alerts go to its Linear project. Pull request builds never touch Linear.
     if: >-
       ${{ always() && needs.plan.outputs.update_baseline == 'true'
       && (needs.scan-images.result == 'success' || needs.scan-images.result == 'failure') }}
     permissions:
       contents: read
-    uses: knadendla/demo-todo-items/.github/workflows/report-cves-to-linear.yml@1b4770c7c4c8de00e0be502637a4b256d7ce1b72 # main
+      security-events: read # code scanning alerts
+    uses: knadendla/demo-todo-items/.github/workflows/report-cves-to-linear.yml@b8c5fc54f1e47aaae2c11f6c3f62392b91b6e0c1 # main
     with:
       repo: retail-store-sample-app
-      tools_ref: 1b4770c7c4c8de00e0be502637a4b256d7ce1b72
+      tools_ref: b8c5fc54f1e47aaae2c11f6c3f62392b91b6e0c1
     secrets:
       LINEAR_API_KEY: ${{ secrets.LINEAR_API_KEY }}
+      SECURITY_ALERTS_TOKEN: ${{ secrets.SECURITY_ALERTS_TOKEN }}
 
   environment:
     name: ${{ matrix.variant }} environment
