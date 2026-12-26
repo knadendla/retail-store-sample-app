@@ -23,6 +23,24 @@ service has its own `<service>_tag` input; an empty value uses the chart's
 release version. Because each service is its own grain, a Torque environment
 update can change one service's tag and redeploy only that service.
 
+## Pipeline on demo-baseline-v1
+
+Every push to `demo-baseline-v1` (and a manual run with `rebuild_all`) runs the whole flow in
+`torque-ephemeral`:
+
+1. **Plan**: which components changed (all with `rebuild_all`).
+2. **Unit tests**: placeholder for now; add each component's test command there.
+3. **Build** each component's image (tagged with the run, e.g. `b42-1a2b3c4`).
+4. **CVE scan** with Trivy; findings and the repo's GitHub alerts go to its Linear project.
+5. **Tag** the images with the release version, e.g. `v2026.12.26-42`.
+6. **Environment**: Torque starts an environment with those images and runs the verification
+   suite (`demo-verification-suite`). Skipped while Torque is not connected.
+7. **Release**: when the tests pass, the images are promoted to `:baseline` and a GitHub
+   Release `v2026.12.26-42` is created. While Torque is not connected this happens without step 6.
+
+Pull requests run steps 1–6 (version `rc-<build>`) and get the ready-to-merge label when the
+scan and the environment tests pass; they never promote or release.
+
 ## Workflow
 
 1. `torque/scripts/plan-builds.sh` compares the branch with its base and

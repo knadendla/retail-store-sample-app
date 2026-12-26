@@ -38,7 +38,7 @@ permissions:
 
 concurrency:
   group: torque-ephemeral-${{ github.head_ref || github.ref_name }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }} # never cut off a baseline run
 
 env:
   BASELINE_BRANCH: demo-baseline-v1
@@ -104,13 +104,30 @@ jobs:
           TAG_STYLE: plain
           REBUILD_ALL: ${{ inputs.rebuild_all }}
         run: |
-          if [ "$REBUILD_ALL" = "true" ]; then BASE_REF=""; fi # empty BASE_REF builds everything
+          if [ "$REBUILD_ALL" = "true" ]; then export BASE_REF=""; fi # empty BASE_REF builds everything
           ./torque/scripts/plan-builds.sh torque/components.txt | tee -a "$GITHUB_STEP_SUMMARY"
+
+  unit-tests:
+    name: Unit tests (placeholder)
+    needs: plan
+    if: ${{ needs.plan.outputs.matrix != '[]' }}
+    runs-on: ubuntu-latest
+    env:
+      MATRIX: ${{ needs.plan.outputs.matrix }}
+    steps:
+      - name: Unit tests per component
+        # Placeholder: add each component's unit test command here. A failing test stops the
+        # pipeline before anything is built.
+        run: |
+          echo "### Unit tests (placeholder, not run yet)" >> "$GITHUB_STEP_SUMMARY"
+          jq -r '.[].name' <<< "$MATRIX" | while read -r name; do
+            echo "- $name: no unit tests wired in yet" >> "$GITHUB_STEP_SUMMARY"
+          done
 
   build:
     name: Build ${{ matrix.name }}
-    needs: plan
-    if: ${{ needs.plan.outputs.matrix != '[]' }}
+    needs: [plan, unit-tests]
+    if: ${{ needs.plan.outputs.matrix != '[]' && needs.unit-tests.result == 'success' }}
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -144,9 +161,6 @@ jobs:
           tags: ${{ matrix.ref }}
           cache-from: type=gha,scope=${{ matrix.name }}
           cache-to: type=gha,mode=max,scope=${{ matrix.name }}
-      - name: Promote to baseline
-        if: ${{ env.UPDATE_BASELINE == 'true' }}
-        run: docker buildx imagetools create --tag "$BASELINE_REF" "$REF"
 
   scan-images:
     name: Scan built images for CVEs
@@ -223,12 +237,59 @@ jobs:
       LINEAR_API_KEY: ${{ secrets.LINEAR_API_KEY }}
       SECURITY_ALERTS_TOKEN: ${{ secrets.SECURITY_ALERTS_TOKEN }}
 
+  tag:
+    name: Tag the images
+    needs: [plan, build, scan-images]
+    if: >-
+      ${{ always() && needs.plan.result == 'success' && needs.build.result == 'success'
+      && needs.scan-images.result != 'failure' && needs.scan-images.result != 'cancelled' }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write # add tags in GHCR
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    env:
+      MATRIX: ${{ needs.plan.outputs.matrix }}
+      UPDATE_BASELINE: ${{ needs.plan.outputs.update_baseline }}
+      RUN_NUMBER: ${{ github.run_number }}
+      BUILD_TAG: ${{ needs.plan.outputs.build_tag }}
+    steps:
+      - name: Pick the version
+        id: version
+        run: |
+          # demo-baseline-v1: a release version; anything else: a release candidate of this build
+          if [ "$UPDATE_BASELINE" = "true" ]; then
+            version="v$(date -u +%Y.%m.%d)-$RUN_NUMBER"
+          else
+            version="rc-$BUILD_TAG"
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "### Version: \`$version\`" >> "$GITHUB_STEP_SUMMARY"
+      - name: Log in to GHCR
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+      - name: Tag every image this run built
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          # the version tag sits where "baseline" is in each image's baseline tag
+          jq -r '.[] | "\(.ref) \(.baseline_ref)"' <<< "$MATRIX" | while read -r ref baseline; do
+            versioned="${baseline/:baseline/:$VERSION}"
+            docker buildx imagetools create --tag "$versioned" "$ref"
+            echo "- \`$versioned\`" >> "$GITHUB_STEP_SUMMARY"
+          done
+
   environment:
     name: ${{ matrix.variant }} environment
-    needs: [plan, build]
+    needs: [plan, build, tag]
     if: >-
-      ${{ always() && vars.TORQUE_SPACE != '' && github.event_name != 'push' && needs.plan.result == 'success'
-      && (needs.build.result == 'success' || needs.build.result == 'skipped') }}
+      ${{ always() && vars.TORQUE_SPACE != '' && needs.plan.result == 'success'
+      && (needs.build.result == 'success' || needs.build.result == 'skipped')
+      && (needs.tag.result == 'success' || needs.tag.result == 'skipped') }}
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -332,6 +393,63 @@ jobs:
           torque_token: ${{ secrets.TORQUE_TOKEN }}
           torque_hostname: ${{ vars.TORQUE_HOSTNAME || 'portal.qtorque.io' }}
           environment_id: ${{ steps.start.outputs.environment_id }}
+
+  release:
+    name: Promote to baseline and release
+    needs: [plan, build, scan-images, tag, environment]
+    # demo-baseline-v1 only, after the environment tests pass. While Torque is not connected
+    # (TORQUE_SPACE unset) there is no environment, so the images are released without it.
+    if: >-
+      ${{ always() && needs.plan.outputs.update_baseline == 'true' && needs.tag.result == 'success'
+      && (needs.environment.result == 'success'
+          || (needs.environment.result == 'skipped' && vars.TORQUE_SPACE == '')) }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write # create the release and its tag
+      packages: write # move the baseline tags
+    env:
+      MATRIX: ${{ needs.plan.outputs.matrix }}
+      VERSION: ${{ needs.tag.outputs.version }}
+      ENV_RESULT: ${{ needs.environment.result }}
+      SCAN_RESULT: ${{ needs.scan-images.result }}
+      GH_TOKEN: ${{ github.token }}
+      REPO: ${{ github.repository }}
+      SHA: ${{ github.sha }}
+      RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+    steps:
+      - name: Log in to GHCR
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+      - name: Promote the images to baseline
+        run: |
+          jq -r '.[] | "\(.ref) \(.baseline_ref)"' <<< "$MATRIX" | while read -r ref baseline; do
+            docker buildx imagetools create --tag "$baseline" "$ref"
+          done
+      - name: Create the release
+        run: |
+          if [ "$ENV_RESULT" = "success" ]; then
+            tests="passed in the Torque environment"
+          else
+            tests="not run: Torque is not connected yet"
+          fi
+          {
+            echo "Baseline images built from \`$SHA\` and promoted to \`:baseline\`."
+            echo ""
+            echo "- Unit tests: placeholder, not run yet"
+            echo "- CVE scan: $SCAN_RESULT (findings are reported to Linear)"
+            echo "- Environment tests: $tests"
+            echo ""
+            echo "| Component | Image |"
+            echo "| --- | --- |"
+            jq -r --arg v "$VERSION" '.[] | "| \(.name) | `\(.baseline_ref | sub(":baseline"; ":" + $v))` |"' <<< "$MATRIX"
+            echo ""
+            echo "[Pipeline run]($RUN_URL)"
+          } > notes.md
+          gh release create "$VERSION" --repo "$REPO" --target "$SHA" --title "$VERSION" --notes-file notes.md
+          echo "### Released $VERSION" >> "$GITHUB_STEP_SUMMARY"
 
   ready-to-merge:
     name: Ready to merge
