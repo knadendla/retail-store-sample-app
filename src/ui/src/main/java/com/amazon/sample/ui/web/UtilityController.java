@@ -19,11 +19,13 @@
 package com.amazon.sample.ui.web;
 
 import com.amazon.sample.ui.util.ToggleHealthIndicator;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.util.List;
 import java.util.Map;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.SpringApplication;
 import org.springframework.context.ApplicationContext;
@@ -41,11 +43,13 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.ResponseBody;
 
+@Slf4j
 @Controller
 @RequestMapping("/utility")
 public class UtilityController {
 
   private final ApplicationContext context;
+  private final Path storageDir;
 
   private static final double MONTE_CARLO_CONSTANT = 4.0;
   private static final int PANIC_DELAY = 500;
@@ -54,8 +58,14 @@ public class UtilityController {
   @Autowired
   private ToggleHealthIndicator healthIndicator;
 
+  @Autowired
   public UtilityController(ApplicationContext context) {
+    this(context, Paths.get("/tmp"));
+  }
+
+  UtilityController(ApplicationContext context, Path storageDir) {
     this.context = context;
+    this.storageDir = storageDir.normalize();
   }
 
   @GetMapping("/stress/{iterations}")
@@ -123,10 +133,13 @@ public class UtilityController {
   }
 
   // function /echo that answer the hash provided as POST input
-  @PostMapping("/echo")
+  @PostMapping(value = "/echo", produces = MediaType.TEXT_PLAIN_VALUE)
   @ResponseBody
   public ResponseEntity<String> echo(@RequestBody String body) {
-    return ResponseEntity.ok().body(body);
+    return ResponseEntity.ok()
+      .contentType(MediaType.TEXT_PLAIN)
+      .header("X-Content-Type-Options", "nosniff")
+      .body(body);
   }
 
   // function /store what take a POST hash to write to a locally created file
@@ -134,16 +147,20 @@ public class UtilityController {
   @ResponseBody
   public ResponseEntity<String> store(@RequestBody String body) {
     String filename = String.valueOf(Math.abs(body.hashCode())); // ensure positive number
+    Path filePath = storageDir.resolve(filename + ".json").normalize();
+    if (!filePath.startsWith(storageDir)) {
+      return ResponseEntity.badRequest().body("Invalid path");
+    }
+
     try (
-      java.io.FileWriter fileWriter = new java.io.FileWriter(
-        "/tmp/" + filename + ".json"
-      )
+      java.io.FileWriter fileWriter = new java.io.FileWriter(filePath.toFile())
     ) {
       fileWriter.write(body);
       return ResponseEntity.ok().body("{\"hash\": \"" + filename + "\"}");
     } catch (Exception e) {
+      log.error("Error writing file for hash {}", filename, e);
       return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR).body(
-        "Error writing file: " + e.getMessage()
+        "Error writing file"
       );
     }
   }
@@ -158,17 +175,21 @@ public class UtilityController {
     }
 
     // Normalize the path and verify it's within the intended directory
-    Path filePath = Paths.get("/tmp", hash + ".json").normalize();
-    if (!filePath.startsWith("/tmp/")) {
+    Path filePath = storageDir.resolve(hash + ".json").normalize();
+    if (!filePath.startsWith(storageDir)) {
       return ResponseEntity.badRequest().body("Invalid path");
     }
 
     try {
-      String body = new String(Files.readAllBytes(filePath));
+      String body = new String(
+        Files.readAllBytes(filePath),
+        StandardCharsets.UTF_8
+      );
       return ResponseEntity.ok().body(body);
     } catch (Exception e) {
+      log.warn("Error reading file for hash {}", hash, e);
       return ResponseEntity.status(HttpStatus.NOT_FOUND).body(
-        "Error reading file: " + e.getMessage()
+        "File not found"
       );
     }
   }
