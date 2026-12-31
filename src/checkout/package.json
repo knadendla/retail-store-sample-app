@@ -67,7 +67,11 @@
     "typescript-eslint": "^8.35.1"
   },
   "resolutions": {
-    "multer": "^2.3.0"
+    "multer": "^2.3.0",
+    "cross-spawn": "^7.1.1",
+    "form-data": "^4.0.6",
+    "handlebars": "^4.7.10",
+    "proxy-addr": "^2.0.8"
   },
   "jest": {
     "moduleFileExtensions": [

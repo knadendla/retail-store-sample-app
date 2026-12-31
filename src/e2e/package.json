@@ -11,5 +11,9 @@
   "devDependencies": {
     "cypress": "^13.17.0"
   },
-  "packageManager": "yarn@4.11.0"
+  "packageManager": "yarn@4.11.0",
+  "resolutions": {
+    "cross-spawn": "^7.1.1",
+    "form-data": "^4.0.6"
+  }
 }
