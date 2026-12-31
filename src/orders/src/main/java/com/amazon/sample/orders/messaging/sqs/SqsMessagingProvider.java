@@ -19,9 +19,9 @@
 package com.amazon.sample.orders.messaging.sqs;
 
 import com.amazon.sample.orders.messaging.MessagingProvider;
-import com.fasterxml.jackson.core.JsonProcessingException;
-import com.fasterxml.jackson.databind.ObjectMapper;
 import io.awspring.cloud.sqs.operations.SqsOperations;
+import tools.jackson.core.JacksonException;
+import tools.jackson.databind.json.JsonMapper;
 
 public class SqsMessagingProvider implements MessagingProvider {
 
@@ -29,12 +29,12 @@ public class SqsMessagingProvider implements MessagingProvider {
 
   private final String messageQueueTopic;
   private final SqsOperations blockingTemplate;
-  private final ObjectMapper mapper;
+  private final JsonMapper mapper;
 
   public SqsMessagingProvider(
     String messageQueueTopic,
     SqsOperations blockingTemplate,
-    ObjectMapper mapper
+    JsonMapper mapper
   ) {
     this.blockingTemplate = blockingTemplate;
     this.messageQueueTopic = messageQueueTopic;
@@ -49,7 +49,7 @@ public class SqsMessagingProvider implements MessagingProvider {
           .queue(messageQueueTopic)
           .payload(mapper.writeValueAsString(event))
           .delaySeconds(DELAY);
-      } catch (JsonProcessingException e) {
+      } catch (JacksonException e) {
         e.printStackTrace();
       }
     });
