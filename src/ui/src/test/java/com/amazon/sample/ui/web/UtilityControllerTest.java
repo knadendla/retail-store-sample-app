@@ -23,10 +23,13 @@ import static org.assertj.core.api.Assertions.assertThat;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.List;
+import java.util.Map;
 import java.util.regex.Pattern;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.springframework.core.io.ClassPathResource;
+import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
@@ -37,6 +40,31 @@ class UtilityControllerTest {
     "<script[^>]*cdnjs\\.cloudflare\\.com/ajax/libs/showdown/2\\.1\\.0/showdown\\.min\\.js[^>]*>",
     Pattern.DOTALL
   );
+
+  @Test
+  void statusHeaders_preservesAllValues() {
+    UtilityController controller = new UtilityController(null);
+    HttpHeaders headers = new HttpHeaders();
+    headers.add("X-Example", "first");
+    headers.add("X-Example", "second");
+
+    var response = controller.statusHeaders(headers);
+
+    assertThat(response.getStatusCode()).isEqualTo(HttpStatus.OK);
+    assertThat(response.getBody()).isEqualTo(
+      Map.of("X-Example", List.of("first", "second"))
+    );
+  }
+
+  @Test
+  void statusHeaders_returnsEmptyMapForEmptyHeaders() {
+    UtilityController controller = new UtilityController(null);
+
+    var response = controller.statusHeaders(HttpHeaders.EMPTY);
+
+    assertThat(response.getStatusCode()).isEqualTo(HttpStatus.OK);
+    assertThat(response.getBody()).isEmpty();
+  }
 
   @Test
   void echo_returnsPlainTextAndNosniffForUserInput() {

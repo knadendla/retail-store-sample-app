@@ -22,7 +22,6 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.ai.chat.client.ChatClient;
 import org.springframework.ai.openai.OpenAiChatModel;
 import org.springframework.ai.openai.OpenAiChatOptions;
-import org.springframework.ai.openai.api.OpenAiApi;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnBean;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.context.annotation.Bean;
@@ -46,20 +45,27 @@ public class OpenAIChatConfig {
     log.warn("Creating OpenAI chat client");
 
     var modelOptions = OpenAiChatOptions.builder()
+      .baseUrl(versionedBaseUrl(openaiProperties.getBaseUrl()))
+      .apiKey(openaiProperties.getApiKey())
       .model(properties.getModel())
       .temperature(properties.getTemperature())
       .maxTokens(properties.getMaxTokens())
       .build();
 
-    var chatModel = OpenAiChatModel.builder()
-      .openAiApi(
-        OpenAiApi.builder()
-          .baseUrl(openaiProperties.getBaseUrl())
-          .apiKey(openaiProperties.getApiKey())
-          .build()
-      )
-      .defaultOptions(modelOptions)
-      .build();
+    var chatModel = OpenAiChatModel.builder().options(modelOptions).build();
     return ChatClient.create(chatModel);
+  }
+
+  static String versionedBaseUrl(String baseUrl) {
+    if (baseUrl == null || baseUrl.isBlank()) {
+      return baseUrl;
+    }
+
+    int end = baseUrl.length();
+    while (end > 0 && baseUrl.charAt(end - 1) == '/') {
+      end--;
+    }
+    String url = baseUrl.substring(0, end);
+    return url.endsWith("/v1") ? url : url + "/v1";
   }
 }
