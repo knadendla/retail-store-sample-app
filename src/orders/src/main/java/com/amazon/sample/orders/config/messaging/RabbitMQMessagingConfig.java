@@ -31,11 +31,12 @@ import org.springframework.amqp.rabbit.core.RabbitTemplate;
 import org.springframework.amqp.rabbit.listener.RabbitListenerEndpointRegistrar;
 import org.springframework.amqp.support.converter.Jackson2JsonMessageConverter;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.boot.autoconfigure.amqp.RabbitAutoConfiguration;
+import org.springframework.boot.amqp.autoconfigure.RabbitAutoConfiguration;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.context.annotation.Import;
 import org.springframework.context.annotation.Primary;
 import org.springframework.messaging.converter.MappingJackson2MessageConverter;
 import org.springframework.messaging.handler.annotation.support.DefaultMessageHandlerMethodFactory;
@@ -44,14 +45,13 @@ import org.springframework.messaging.handler.annotation.support.MessageHandlerMe
 @Configuration
 @Slf4j
 @EnableConfigurationProperties(RabbitMQProperties.class)
+@Import(RabbitAutoConfiguration.class)
 @ConditionalOnProperty(
   prefix = MessagingProperties.PREFIX,
   name = "provider",
   havingValue = "rabbitmq"
 )
-public class RabbitMQMessagingConfig
-  extends RabbitAutoConfiguration
-  implements RabbitListenerConfigurer {
+public class RabbitMQMessagingConfig implements RabbitListenerConfigurer {
 
   @Autowired
   private RabbitMQProperties properties;
