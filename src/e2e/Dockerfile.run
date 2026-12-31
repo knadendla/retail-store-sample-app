@@ -1,1 +1,1 @@
-FROM cypress/included:13.17.0
+FROM cypress/included:15.16.0

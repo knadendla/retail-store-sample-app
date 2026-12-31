@@ -9,7 +9,7 @@
   "keywords": [],
   "author": "",
   "devDependencies": {
-    "cypress": "^13.17.0"
+    "cypress": "^15.16.0"
   },
   "resolutions": {
     "cross-spawn": "^7.1.1",
