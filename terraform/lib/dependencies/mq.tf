@@ -22,6 +22,10 @@ resource "aws_mq_broker" "mq" {
   publicly_accessible        = false
   auto_minor_version_upgrade = true
 
+  logs {
+    general = true
+  }
+
   user {
     username = local.mq_default_user
     password = random_password.mq_password.result

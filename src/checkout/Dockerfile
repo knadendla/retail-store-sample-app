@@ -1,4 +1,7 @@
 FROM node:20-alpine AS build
+# Apply Alpine security updates (busybox, musl, openssl, zlib) that are newer
+# than the packages baked into the node:20-alpine base image.
+RUN apk upgrade --no-cache
 WORKDIR /usr/src/app
 COPY --chown=node:node package*.json ./
 COPY --chown=node:node . .
