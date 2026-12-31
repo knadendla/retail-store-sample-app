@@ -45,7 +45,7 @@ public class OpenAIChatConfig {
     log.warn("Creating OpenAI chat client");
 
     var modelOptions = OpenAiChatOptions.builder()
-      .baseUrl(openaiProperties.getBaseUrl())
+      .baseUrl(versionedBaseUrl(openaiProperties.getBaseUrl()))
       .apiKey(openaiProperties.getApiKey())
       .model(properties.getModel())
       .temperature(properties.getTemperature())
@@ -54,5 +54,18 @@ public class OpenAIChatConfig {
 
     var chatModel = OpenAiChatModel.builder().options(modelOptions).build();
     return ChatClient.create(chatModel);
+  }
+
+  static String versionedBaseUrl(String baseUrl) {
+    if (baseUrl == null || baseUrl.isBlank()) {
+      return baseUrl;
+    }
+
+    int end = baseUrl.length();
+    while (end > 0 && baseUrl.charAt(end - 1) == '/') {
+      end--;
+    }
+    String url = baseUrl.substring(0, end);
+    return url.endsWith("/v1") ? url : url + "/v1";
   }
 }
