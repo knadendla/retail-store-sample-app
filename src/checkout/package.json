@@ -78,7 +78,11 @@
     "minimatch@^10.2.2": "^11.0.8",
     "picomatch@4.0.2": "4.0.4",
     "tmp@^0.0.33": "^0.2.6",
-    "uuid@^10.0.0": "^11.1.1"
+    "uuid@^10.0.0": "^11.1.1",
+    "cross-spawn": "^7.1.1",
+    "form-data": "^4.0.6",
+    "handlebars": "^4.7.10",
+    "proxy-addr": "^2.0.8"
   },
   "jest": {
     "moduleFileExtensions": [
