@@ -23,6 +23,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import lombok.extern.slf4j.Slf4j;
@@ -112,7 +113,9 @@ public class UtilityController {
   public ResponseEntity<Map<String, List<String>>> statusHeaders(
     @RequestHeader HttpHeaders headers
   ) {
-    return ResponseEntity.ok().body(headers);
+    Map<String, List<String>> headerValues = new LinkedHashMap<>();
+    headers.forEach(headerValues::put);
+    return ResponseEntity.ok().body(headerValues);
   }
 
   @GetMapping("/panic")
@@ -188,9 +191,7 @@ public class UtilityController {
       return ResponseEntity.ok().body(body);
     } catch (Exception e) {
       log.warn("Error reading file for hash {}", hash, e);
-      return ResponseEntity.status(HttpStatus.NOT_FOUND).body(
-        "File not found"
-      );
+      return ResponseEntity.status(HttpStatus.NOT_FOUND).body("File not found");
     }
   }
 }
