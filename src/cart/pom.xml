@@ -30,6 +30,7 @@
     <jackson-bom.version>2.21.7</jackson-bom.version>
     <log4j2.version>2.25.5</log4j2.version>
     <netty.version>4.1.138.Final</netty.version>
+    <opentelemetry-instrumentation.version>2.33.1</opentelemetry-instrumentation.version>
     <tomcat.version>10.1.62</tomcat.version>
   </properties>
 
@@ -45,7 +46,7 @@
       <dependency>
         <groupId>io.opentelemetry.instrumentation</groupId>
         <artifactId>opentelemetry-instrumentation-bom</artifactId>
-        <version>2.17.0</version>
+        <version>${opentelemetry-instrumentation.version}</version>
         <type>pom</type>
         <scope>import</scope>
       </dependency>
@@ -143,7 +144,7 @@
     <dependency>
       <groupId>io.opentelemetry.instrumentation</groupId>
       <artifactId>opentelemetry-aws-sdk-2.2-autoconfigure</artifactId>
-      <version>2.17.1-alpha</version>
+      <version>${opentelemetry-instrumentation.version}-alpha</version>
       <scope>runtime</scope>
     </dependency>
   </dependencies>
