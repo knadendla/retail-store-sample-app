@@ -32,6 +32,7 @@
     <log4j2.version>2.25.5</log4j2.version>
     <opentelemetry-instrumentation.version
     >2.33.1</opentelemetry-instrumentation.version>
+    <tomcat.version>11.0.29</tomcat.version>
   </properties>
 
   <dependencyManagement>

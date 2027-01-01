@@ -29,6 +29,7 @@
     >2.33.1</opentelemetry-instrumentation.version>
         <postgresql.version>42.7.13</postgresql.version>
         <rabbit-amqp-client.version>5.36.0</rabbit-amqp-client.version>
+        <tomcat.version>11.0.29</tomcat.version>
     </properties>
 
     <dependencyManagement>
